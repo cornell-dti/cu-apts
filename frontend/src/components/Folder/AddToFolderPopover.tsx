@@ -3,7 +3,6 @@ import {
   Popover,
   List,
   Button,
-  TextField,
   Box,
   CircularProgress,
   Typography,
@@ -17,6 +16,12 @@ import CloseIcon from '@material-ui/icons/Close';
 import AddIcon from '@material-ui/icons/Add';
 import ArrowBackIcon from '@material-ui/icons/ArrowBack';
 import { FolderRounded } from '@material-ui/icons';
+import PersonAddIcon from '@material-ui/icons/PersonAdd';
+import InviteCollaboratorsModal from './InviteCollaboratorsModal';
+import InviteSuccessModal from './InviteSuccessModal';
+import { PickedPerson } from './NetIdSearch';
+import { PillButton, SharingDialog } from './SharingParts';
+import { getErrorMessage, sendFolderInvite } from '../../utils/folderSharing';
 
 const useStyles = makeStyles({
   popoverPaper: {
@@ -128,66 +133,52 @@ const useStyles = makeStyles({
     justifyContent: 'center',
     flexShrink: 0,
   },
-  createFolderModal: {
-    padding: 0,
+  createModal: { display: 'flex', flexDirection: 'column', gap: 24, padding: 33 },
+  createHeader: { display: 'flex', alignItems: 'center', gap: 12 },
+  backButton: { padding: 4, marginLeft: -4, color: colors.gray1 },
+  createTitle: { margin: 0, fontSize: 19.5, fontWeight: 600, lineHeight: '24px' },
+  nameField: { display: 'flex', flexDirection: 'column', gap: 8 },
+  nameLabel: { fontSize: 15, fontWeight: 600, lineHeight: '24px', color: '#333333' },
+  nameInput: {
+    height: 45,
+    padding: '0 13px',
+    border: `1px solid ${colors.gray4}`,
+    outline: 'none',
+    fontFamily: 'inherit',
+    fontSize: 18,
+    letterSpacing: -0.8,
+    '&::placeholder': { color: '#A4A4A4' },
+    '&:focus': { border: `2px solid ${colors.red1}`, padding: '0 12px' },
   },
-  modalHeader: {
+  shareRow: {
     display: 'flex',
     alignItems: 'center',
-    marginBottom: 16,
-  },
-  backButton: {
-    padding: 4,
-    marginLeft: -8,
-    marginRight: 8,
-  },
-  modalTitle: {
-    fontSize: 16,
-    fontWeight: 700,
-    color: '#1a1a1a',
-  },
-  inputLabel: {
-    fontSize: 13,
-    fontWeight: 600,
-    color: '#333',
-    marginBottom: 8,
-  },
-  inputField: {
-    '& .MuiOutlinedInput-root': {
-      borderRadius: 4,
-      fontSize: 14,
-    },
-  },
-  modalActions: {
-    marginTop: 16,
-    display: 'flex',
-    justifyContent: 'flex-end',
     gap: 12,
+    width: '100%',
+    padding: 8,
+    border: 'none',
+    borderRadius: 8,
+    backgroundColor: colors.gray3,
+    fontFamily: 'inherit',
+    textAlign: 'left',
+    cursor: 'pointer',
+    '&:hover': { backgroundColor: colors.gray5 },
   },
-  cancelButton: {
-    textTransform: 'none',
-    fontSize: 14,
-    fontWeight: 600,
-    color: '#666',
-    padding: '8px 20px',
-    borderRadius: 20,
-    border: '1.5px solid #ddd',
-    '&:hover': {
-      backgroundColor: '#f5f5f5',
-    },
+  shareText: { flex: 1, minWidth: 0 },
+  shareTitle: { fontSize: 15, fontWeight: 600, lineHeight: '22px', letterSpacing: 0.28 },
+  shareSubtitle: { marginTop: 4, fontSize: 13, lineHeight: '17px', color: colors.gray1 },
+  shareIcon: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: 44,
+    height: 44,
+    borderRadius: 8,
+    backgroundColor: colors.gray5,
+    color: colors.black,
   },
-  createButton: {
-    color: 'white',
-    backgroundColor: colors.red1,
-    borderRadius: 20,
-    textTransform: 'none',
-    padding: '8px 24px',
-    fontWeight: 600,
-    fontSize: 14,
-    '&:hover': {
-      backgroundColor: '#c41e3a',
-    },
-  },
+  createButtons: { display: 'flex', justifyContent: 'flex-end', gap: 11 },
+  createError: { margin: 0, color: colors.red1, fontSize: 12, lineHeight: '16px' },
   footerError: {
     padding: '8px 0 0',
     color: colors.red1,
@@ -228,6 +219,11 @@ export default function AddToFolderPopover({
   const [error, setError] = useState('');
   const [createMode, setCreateMode] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
+  // The Create Folder modal's own error, and whether its Invite collaborators modal is open
+  const [createError, setCreateError] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [inviteModalOpen, setInviteModalOpen] = useState(false);
+  const [invited, setInvited] = useState<{ count: number; folderName: string } | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -300,20 +296,39 @@ export default function AddToFolderPopover({
     }
   };
 
-  const handleCreateFolder = async () => {
+  const openInviteModal = async () => {
+    if (!user) {
+      const logged = await getUser(true);
+      setUser(logged);
+      if (!logged) return;
+    }
+    setInviteModalOpen(true);
+  };
+
+  const closeCreateModal = () => {
+    setCreateMode(false);
+    setInviteModalOpen(false);
+    setNewFolderName('');
+    setCreateError('');
+  };
+
+  // Creates the folder, saves this apartment to it, and invites anyone picked with Share folder
+  const handleCreateFolder = async (people: PickedPerson[] = []) => {
     if (!newFolderName.trim()) {
-      setError('Folder name cannot be empty.');
+      setInviteModalOpen(false);
+      setCreateError('Folder name cannot be empty.');
       return;
     }
 
     try {
+      setCreating(true);
       let u = user;
       if (!u) {
         const logged = await getUser(true);
         setUser(logged);
         u = logged;
         if (!u) {
-          setError('Please sign in.');
+          setCreateError('Please sign in.');
           return;
         }
       }
@@ -334,14 +349,34 @@ export default function AddToFolderPopover({
         createAuthHeaders(token)
       );
 
+      // Now that the folder exists, invite everyone picked, one at a time
+      const signedInUser = u;
+      const failedInvites = await people.reduce<Promise<string[]>>(async (previous, person) => {
+        const failed = await previous;
+        try {
+          await sendFolderInvite(signedInUser, newFolder.id, person.netId);
+          return failed;
+        } catch (err) {
+          const reason = getErrorMessage(err, 'the invite was not sent.');
+          return [...failed, `${person.netId}: ${reason}`];
+        }
+      }, Promise.resolve([]));
+
       await fetchFolders();
       onSuccess();
 
-      setCreateMode(false);
-      setNewFolderName('');
-      setError('');
+      const sentCount = people.length - failedInvites.length;
+      if (sentCount > 0) setInvited({ count: sentCount, folderName: newFolderName.trim() });
+      closeCreateModal();
+      setError(
+        failedInvites.length > 0
+          ? `Folder created, but some invites were not sent. ${failedInvites.join(' ')}`
+          : ''
+      );
     } catch (err) {
-      setError('Failed to create folder.');
+      setCreateError('Failed to create folder.');
+    } finally {
+      setCreating(false);
     }
   };
 
@@ -355,102 +390,134 @@ export default function AddToFolderPopover({
       transformOrigin={{ vertical: 'top', horizontal: 'left' }}
       disableRestoreFocus
       PaperProps={{
-        // The paper can shrink away from the pointer when the folder list becomes the form.
-        onMouseLeave: createMode ? undefined : onClose,
+        // Moving the mouse onto one of the folder modals shouldn't close this popover
+        onMouseLeave: () => {
+          if (!createMode && !invited) onClose();
+        },
         onClick: (e) => e.stopPropagation(),
       }}
     >
-      {createMode ? (
-        <Box className={classes.createFolderModal}>
-          <Box className={classes.modalHeader}>
+      <>
+        <Box className={classes.header}>
+          <Typography className={classes.headerTitle}>Save to Folder</Typography>
+          <IconButton className={classes.closeButton} onClick={onClose} size="small">
+            <CloseIcon fontSize="small" />
+          </IconButton>
+        </Box>
+
+        {loading ? (
+          <Box display="flex" justifyContent="center" p={3}>
+            <CircularProgress size={30} />
+          </Box>
+        ) : (
+          <Box>
+            <List disablePadding>
+              {folders.map((folder) => {
+                const saved = folder.apartments?.includes(apartmentId);
+
+                return (
+                  <div key={folder.id} className={classes.listItem}>
+                    <FolderRounded className={classes.folderIcon} />
+                    <div className={classes.folderInfo}>
+                      <div className={classes.folderName}>{folder.name}</div>
+                    </div>
+                    <Button
+                      className={`${classes.saveButton} ${
+                        saved ? classes.saveButtonSaved : classes.saveButtonUnsaved
+                      }`}
+                      onClick={() => handleSave(folder.id)}
+                    >
+                      {saved ? 'Saved' : 'Save'}
+                    </Button>
+                  </div>
+                );
+              })}
+
+              <div className={classes.createNewRow} onClick={() => setCreateMode(true)}>
+                <div className={classes.addIconWrapper}>
+                  <AddIcon />
+                </div>
+                <div className={classes.folderInfo}>
+                  <div className={classes.folderName}>Create New Folder</div>
+                </div>
+              </div>
+            </List>
+          </Box>
+        )}
+
+        {error && <div className={classes.footerError}>{error}</div>}
+      </>
+
+      {/* These stay inside the popover so clicks in them don't reach the apartment card */}
+      <SharingDialog open={createMode && !inviteModalOpen} onClose={closeCreateModal} width={515}>
+        <div className={classes.createModal}>
+          <div className={classes.createHeader}>
             <IconButton
               className={classes.backButton}
-              onClick={() => setCreateMode(false)}
+              onClick={closeCreateModal}
               size="small"
+              aria-label="Back"
             >
               <ArrowBackIcon fontSize="small" />
             </IconButton>
-            <Typography className={classes.modalTitle}>Create Folder</Typography>
-          </Box>
-
-          <Box mb={1}>
-            <Typography className={classes.inputLabel}>Name</Typography>
-          </Box>
-
-          <TextField
-            fullWidth
-            variant="outlined"
-            size="small"
-            placeholder="Folder name"
-            value={newFolderName}
-            onChange={(e) => setNewFolderName(e.target.value)}
-            autoFocus
-            className={classes.inputField}
-          />
-
-          <div className={classes.modalActions}>
-            <Button className={classes.cancelButton} onClick={() => setCreateMode(false)}>
-              Cancel
-            </Button>
-            <Button className={classes.createButton} onClick={handleCreateFolder}>
-              Create
-            </Button>
+            <h2 className={classes.createTitle}>Create Folder</h2>
           </div>
 
-          {error && <div className={classes.footerError}>{error}</div>}
-        </Box>
-      ) : (
-        <>
-          <Box className={classes.header}>
-            <Typography className={classes.headerTitle}>Save to Folder</Typography>
-            <IconButton className={classes.closeButton} onClick={onClose} size="small">
-              <CloseIcon fontSize="small" />
-            </IconButton>
-          </Box>
+          <label className={classes.nameField}>
+            <span className={classes.nameLabel}>Name</span>
+            <input
+              className={classes.nameInput}
+              placeholder="Folder name"
+              value={newFolderName}
+              onChange={(e) => {
+                setNewFolderName(e.target.value);
+                setCreateError('');
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleCreateFolder();
+              }}
+              autoFocus
+            />
+          </label>
 
-          {loading ? (
-            <Box display="flex" justifyContent="center" p={3}>
-              <CircularProgress size={30} />
-            </Box>
-          ) : (
-            <Box>
-              <List disablePadding>
-                {folders.map((folder) => {
-                  const saved = folder.apartments?.includes(apartmentId);
+          <button type="button" className={classes.shareRow} onClick={openInviteModal}>
+            <div className={classes.shareText}>
+              <div className={classes.shareTitle}>Share folder</div>
+              <div className={classes.shareSubtitle}>
+                Invite friends or roommates to view and edit
+              </div>
+            </div>
+            <span className={classes.shareIcon}>
+              <PersonAddIcon />
+            </span>
+          </button>
 
-                  return (
-                    <div key={folder.id} className={classes.listItem}>
-                      <FolderRounded className={classes.folderIcon} />
-                      <div className={classes.folderInfo}>
-                        <div className={classes.folderName}>{folder.name}</div>
-                      </div>
-                      <Button
-                        className={`${classes.saveButton} ${
-                          saved ? classes.saveButtonSaved : classes.saveButtonUnsaved
-                        }`}
-                        onClick={() => handleSave(folder.id)}
-                      >
-                        {saved ? 'Saved' : 'Save'}
-                      </Button>
-                    </div>
-                  );
-                })}
+          {createError && <p className={classes.createError}>{createError}</p>}
 
-                <div className={classes.createNewRow} onClick={() => setCreateMode(true)}>
-                  <div className={classes.addIconWrapper}>
-                    <AddIcon />
-                  </div>
-                  <div className={classes.folderInfo}>
-                    <div className={classes.folderName}>Create New Folder</div>
-                  </div>
-                </div>
-              </List>
-            </Box>
-          )}
-
-          {error && <div className={classes.footerError}>{error}</div>}
-        </>
-      )}
+          <div className={classes.createButtons}>
+            <PillButton variant="neutral" onClick={closeCreateModal} disabled={creating}>
+              Cancel
+            </PillButton>
+            <PillButton onClick={() => handleCreateFolder()} disabled={creating}>
+              {creating ? 'Creating…' : 'Create'}
+            </PillButton>
+          </div>
+        </div>
+      </SharingDialog>
+      <InviteCollaboratorsModal
+        open={createMode && inviteModalOpen}
+        onClose={() => setInviteModalOpen(false)}
+        user={user}
+        onCreate={handleCreateFolder}
+        creating={creating}
+        error={createError}
+      />
+      <InviteSuccessModal
+        open={invited !== null}
+        onClose={() => setInvited(null)}
+        count={invited?.count ?? 0}
+        folderName={invited?.folderName ?? ''}
+      />
     </Popover>
   );
 }
