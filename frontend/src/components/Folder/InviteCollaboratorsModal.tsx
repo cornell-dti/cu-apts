@@ -111,6 +111,7 @@ const InviteCollaboratorsModal = ({
             onNoteChange={setNote}
             disabled={creating}
             autoFocus
+            inline
           />
         </div>
         {people.length > 0 && (

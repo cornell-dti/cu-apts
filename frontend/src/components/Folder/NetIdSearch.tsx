@@ -57,6 +57,8 @@ const useStyles = makeStyles({
     boxShadow: '0px 0px 7.55px rgba(0, 0, 0, 0.15)',
     overflow: 'hidden',
   },
+  // In a modal the result pushes the content below it down, so the note under it stays visible
+  inlineResults: { position: 'static', marginTop: 8 },
   result: {
     display: 'block',
     width: '100%',
@@ -94,6 +96,7 @@ type Props = {
   onNoteChange?: (note: SearchNote) => void;
   disabled?: boolean;
   autoFocus?: boolean;
+  inline?: boolean;
 };
 
 /**
@@ -109,6 +112,8 @@ type Props = {
  * it can show the matching note under the box.
  * @param {boolean} props.disabled – Whether picking is paused (for example, while sending).
  * @param {boolean} props.autoFocus – Whether to focus the box when it appears.
+ * @param {boolean} props.inline – Shows the result under the box instead of floating over what's
+ * below it.
  * @returns {ReactElement} – The search box and its dropdown.
  */
 const NetIdSearch = ({
@@ -120,6 +125,7 @@ const NetIdSearch = ({
   onNoteChange,
   disabled = false,
   autoFocus = false,
+  inline = false,
 }: Props): ReactElement => {
   const classes = useStyles();
   const [query, setQuery] = useState('');
@@ -211,7 +217,7 @@ const NetIdSearch = ({
       )}
 
       {netId && !invalid && (
-        <div className={classes.results}>
+        <div className={`${classes.results} ${inline ? classes.inlineResults : ''}`}>
           {!person && (
             <div className={classes.skeleton}>
               <div className={classes.skeletonAvatar} />
