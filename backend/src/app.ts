@@ -39,6 +39,7 @@ import {
   COLLABORATOR_LIMIT,
   findUserIdByEmail,
   getInviteId,
+  getNamesByEmail,
   getPeople,
   inviteRateLimiter,
   isInvitee,
@@ -3162,6 +3163,7 @@ app.post('/api/folders/:folderId/invites', authenticate, inviteRateLimiter, asyn
     const inviteRef = folderInviteCollection.doc(getInviteId(folderId, netId));
     const emailDetails = {
       inviterName: invitedByName,
+      inviterEmail: email ?? '',
       folderName: folder.name,
       inviteId: inviteRef.id,
       inviteeEmail,
@@ -3264,8 +3266,8 @@ app.get('/api/folders/:folderId/invites', authenticate, async (req, res) => {
  *
  * @remarks
  * The owner and members can both see who is in the folder. Only the owner also gets the pending
- * invites, since only the owner can resend or cancel them. Used by the Share menu on the folder
- * page.
+ * invites, since only the owner can invite people. Pending invites show the person's name if they
+ * already have a CU Apts account. Used by the Share menu on the folder page.
  *
  * @route GET /api/folders/:folderId/collaborators
  *
@@ -3273,8 +3275,9 @@ app.get('/api/folders/:folderId/invites', authenticate, async (req, res) => {
  *
  * @status
  * - 200: Returns `{ owner, members, pendingInvites, limit }`. `owner` and each member are
- *   `{ id, name, email }`, each pending invite is `{ id, netId, email }`, and `limit` is the most
- *   collaborators the folder can have.
+ *   `{ id, name, email }`, each pending invite is `{ id, netId, email, name }` (`name` is null if
+ *   they haven't signed in to CU Apts yet), and `limit` is the most collaborators the folder can
+ *   have.
  * - 403: Unauthorized to see this folder (not the owner or a member)
  * - 404: Folder not found
  * - 500: Error fetching collaborators
@@ -3296,16 +3299,17 @@ app.get('/api/folders/:folderId/collaborators', authenticate, async (req, res) =
     }
 
     const [owner, ...members] = await getPeople([folder.userId, ...(folder.members ?? [])]);
-    let pendingInvites: { id: string; netId: string; email: string }[] = [];
+    let pendingInvites: { id: string; netId: string; email: string; name: string | null }[] = [];
     if (isFolderOwner(folder, uid)) {
       const snapshot = await folderInviteCollection.where('folderId', '==', folderId).get();
-      pendingInvites = snapshot.docs
-        .filter((doc) => doc.data().status === 'PENDING')
-        .map((doc) => ({
-          id: doc.id,
-          netId: doc.data().inviteeNetId,
-          email: doc.data().inviteeEmail,
-        }));
+      const pending = snapshot.docs.filter((doc) => doc.data().status === 'PENDING');
+      const names = await getNamesByEmail(pending.map((doc) => doc.data().inviteeEmail));
+      pendingInvites = pending.map((doc) => ({
+        id: doc.id,
+        netId: doc.data().inviteeNetId,
+        email: doc.data().inviteeEmail,
+        name: names[doc.data().inviteeEmail] ?? null,
+      }));
     }
 
     return res.status(200).json({ owner, members, pendingInvites, limit: COLLABORATOR_LIMIT });
@@ -3447,56 +3451,6 @@ app.post('/api/folder-invites/:inviteId/accept', authenticate, respondToInviteHa
  * - 500: Error declining invite
  */
 app.post('/api/folder-invites/:inviteId/decline', authenticate, respondToInviteHandler(false));
-
-/**
- * Cancel Folder Invite – Lets the owner take back an invite that hasn't been answered.
- *
- * @remarks
- * Deletes the invite, so the link in the email stops working and the spot counts toward the
- * collaborator limit again. Answered invites are kept as a record and can't be cancelled.
- *
- * @route DELETE /api/folder-invites/:inviteId
- *
- * @input {string} req.params.inviteId - The ID of the invite
- *
- * @status
- * - 200: Invite cancelled
- * - 403: Unauthorized to cancel this invite (not the folder's owner)
- * - 404: Invite or folder not found
- * - 409: The invite was already accepted or declined
- * - 500: Error cancelling invite
- */
-app.delete('/api/folder-invites/:inviteId', authenticate, async (req, res) => {
-  try {
-    if (!req.user) throw new Error('Not authenticated');
-    const { uid } = req.user;
-    const inviteRef = folderInviteCollection.doc(req.params.inviteId);
-    const inviteDoc = await inviteRef.get();
-    if (!inviteDoc.exists) {
-      return res.status(404).send('Invite not found');
-    }
-
-    const invite = inviteDoc.data() as FolderInvite;
-    const folderDoc = await folderCollection.doc(invite.folderId).get();
-    if (!folderDoc.exists) {
-      return res.status(404).send('Folder not found');
-    }
-
-    if (!isFolderOwner(folderDoc.data() as Folder, uid)) {
-      return res.status(403).send('Unauthorized to cancel this invite');
-    }
-
-    if (invite.status !== 'PENDING') {
-      return res.status(409).send(`This invite was already ${invite.status.toLowerCase()}`);
-    }
-
-    await inviteRef.delete();
-    return res.status(200).send('Invite cancelled');
-  } catch (err) {
-    console.error(err);
-    return res.status(500).send('Error cancelling invite');
-  }
-});
 
 /**
  * Is Admin – Returns whether the authenticated user has admin privileges.
