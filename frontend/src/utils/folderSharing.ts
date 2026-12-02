@@ -8,9 +8,9 @@ import axios from 'axios';
 import { createAuthHeaders } from './firebase';
 
 /**
- * UserSuggestion – Someone the invite box suggests while you type.
+ * FoundUser – A CU Apts user found by their NetID in the invite box.
  */
-export type UserSuggestion = {
+export type FoundUser = {
   netId: string;
   name: string;
   email: string;
@@ -37,14 +37,15 @@ export const toNetId = (input: string): string | null => {
 };
 
 /**
- * isInvalidInvite – Checks whether typed text can't turn into a NetID, Cornell email, or name.
+ * isInvalidInvite – Checks whether typed text can't turn into a NetID or Cornell email.
  *
  * @remarks
- * Used to show the error state while typing. Partial input is fine: "ab", "ab12", "ab12@corn",
- * and "Alex B" are all still on their way to something valid.
+ * Used to show the error state while typing. Partial input is fine: "ab", "ab12", and
+ * "ab12@corn" are all still on their way to something valid. Names aren't, since people are
+ * only found by NetID.
  *
  * @param {string} input – What the person typed.
- * @returns {boolean} – True if the text can never be a NetID, Cornell email, or name.
+ * @returns {boolean} – True if the text can never be a NetID or Cornell email.
  */
 export const isInvalidInvite = (input: string): boolean => {
   const text = input.trim().toLowerCase();
@@ -55,10 +56,7 @@ export const isInvalidInvite = (input: string): boolean => {
   if (parts.length === 2) {
     return !NETID_PATTERN.test(parts[0]) || !'cornell.edu'.startsWith(parts[1]);
   }
-
-  // Text with digits has to be the start of a NetID; text without digits can be a name
-  if (/[0-9]/.test(text)) return !/^[a-z]{1,3}[0-9]*$/.test(text);
-  return !/^[a-z .'-]+$/.test(text);
+  return !/^[a-z]{1,3}[0-9]*$/.test(text);
 };
 
 /**
@@ -91,21 +89,22 @@ export const getErrorMessage = (err: unknown, fallback: string): string => {
 const authHeaders = async (user: firebase.User) => createAuthHeaders(await user.getIdToken());
 
 /**
- * searchUsers – Suggests CU Apts users whose NetID or name starts with what was typed.
+ * lookUpNetId – Finds the CU Apts user with a NetID, to show their name in the invite box.
  *
  * @param {firebase.User} user – The signed-in user.
- * @param {string} query – What was typed in the invite box.
- * @returns {Promise<UserSuggestion[]>} – Up to 5 suggestions.
+ * @param {string} netId – A full NetID, like "abc123".
+ * @returns {Promise<FoundUser | null>} – The person, or null if they haven't signed in to CU Apts
+ * yet (they can still be invited).
  */
-export const searchUsers = async (
+export const lookUpNetId = async (
   user: firebase.User,
-  query: string
-): Promise<UserSuggestion[]> => {
-  const { data } = await axios.get('/api/users/search', {
-    params: { q: query },
+  netId: string
+): Promise<FoundUser | null> => {
+  const { data } = await axios.get('/api/users/lookup', {
+    params: { netId },
     ...(await authHeaders(user)),
   });
-  return data;
+  return data.user ?? null;
 };
 
 /**
