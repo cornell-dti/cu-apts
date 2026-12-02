@@ -103,6 +103,18 @@ const useStyles = makeStyles((theme) => ({
     padding: '10px 19px',
     borderRadius: 7,
   },
+  shareButton: {
+    width: 46,
+    height: 46,
+    borderRadius: 7,
+    backgroundColor: colors.gray5,
+    color: colors.black,
+    '&:hover': { backgroundColor: colors.gray4 },
+  },
+  shareButtonOpen: {
+    backgroundColor: '#BDBDBD',
+    '&:hover': { backgroundColor: '#BDBDBD' },
+  },
 }));
 
 /**
@@ -163,9 +175,12 @@ const FolderDetailPage = ({ user, setUser }: Props): ReactElement => {
     showToast(setShowErrorToast);
   };
 
+  // After a page refresh, Firebase restores the signed-in user a moment after the page loads, so
+  // wait for them before loading the folder
   useEffect(() => {
-    fetchFolderDetails();
-  }, [folderId]);
+    if (user) fetchFolderDetails();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [folderId, user?.uid]);
 
   const fetchFolderDetails = async () => {
     try {
@@ -347,19 +362,18 @@ const FolderDetailPage = ({ user, setUser }: Props): ReactElement => {
           <Button onClick={() => setShowRemoveApartmentModal(true)} className={classes.editButton}>
             Edit
           </Button>
-          <Button
+          <IconButton
             onClick={(e) => setShareAnchorEl(e.currentTarget)}
-            className={classes.editButton}
-            startIcon={<PersonAddIcon />}
+            className={`${classes.shareButton} ${shareAnchorEl ? classes.shareButtonOpen : ''}`}
+            aria-label="Share folder"
           >
-            Share
-          </Button>
+            <PersonAddIcon />
+          </IconButton>
           <ShareFolderPopover
             anchorEl={shareAnchorEl}
             onClose={() => setShareAnchorEl(null)}
             user={user}
             folder={folder}
-            onLeft={() => history.push('/bookmarks')}
           />
         </Box>
 

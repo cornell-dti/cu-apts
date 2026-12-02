@@ -1,8 +1,8 @@
 /**
  * ConfirmSharingDialog.tsx
  *
- * The "Remove Jordan Lee?" and "Leave “Potential Apartments”?" confirmations from the Shared
- * Folders Figma.
+ * The "Remove Jordan Lee?" confirmation from the Shared Folders Figma, also used to confirm
+ * leaving a folder.
  */
 import React, { ReactElement } from 'react';
 import { makeStyles } from '@material-ui/core';
@@ -58,10 +58,10 @@ const ConfirmSharingDialog = ({
       title={title}
       footer={
         <>
-          <PillButton variant="secondary" onClick={onClose} disabled={busy}>
+          <PillButton variant="secondary" size="small" onClick={onClose} disabled={busy}>
             Cancel
           </PillButton>
-          <PillButton onClick={onConfirm} disabled={busy}>
+          <PillButton size="small" onClick={onConfirm} disabled={busy}>
             {confirmLabel}
           </PillButton>
         </>

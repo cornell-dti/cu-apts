@@ -139,7 +139,8 @@ export type FolderPerson = { id: string; name: string; email: string };
 export type FolderCollaborators = {
   owner: FolderPerson;
   members: FolderPerson[];
-  pendingInvites: { id: string; netId: string; email: string }[];
+  // `name` is null for people who haven't signed in to CU Apts yet
+  pendingInvites: { id: string; netId: string; email: string; name: string | null }[];
   limit: number; // the most members plus pending invites a folder can have
 };
 
@@ -175,15 +176,4 @@ export const removeFolderMember = async (
   memberId: string
 ): Promise<void> => {
   await axios.delete(`/api/folders/${folderId}/members/${memberId}`, await authHeaders(user));
-};
-
-/**
- * cancelFolderInvite – Takes back an invite that hasn't been answered yet.
- *
- * @param {firebase.User} user – The signed-in user (the folder's owner).
- * @param {string} inviteId – The invite to cancel.
- * @returns {Promise<void>} – Resolves once the invite is cancelled.
- */
-export const cancelFolderInvite = async (user: firebase.User, inviteId: string): Promise<void> => {
-  await axios.delete(`/api/folder-invites/${inviteId}`, await authHeaders(user));
 };

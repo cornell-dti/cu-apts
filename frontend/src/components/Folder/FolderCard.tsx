@@ -243,7 +243,7 @@ const FolderCard = ({ folder, onDelete, onRename, onLeave, user }: Props): React
           open={showLeaveDialog}
           title={`Leave “${folder.name}”?`}
           body="You’ll lose access to this folder. The owner and other collaborators keep it, and listings you added will stay."
-          confirmLabel="Leave folder"
+          confirmLabel="Leave"
           onConfirm={() => {
             setShowLeaveDialog(false);
             onLeave(folder.id);

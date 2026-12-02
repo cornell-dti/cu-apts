@@ -1,18 +1,14 @@
 /**
  * ShareFolderPopover.tsx
  *
- * The Share menu on a folder's page, from the Shared Folders Figma. It lists everyone with access
- * to the folder. The owner can invite people, resend or cancel pending invites, and remove
- * members. Members see who is in the folder and can leave it.
+ * The Share dropdown on a folder's page, from the Shared Folders Figma. It lists everyone with
+ * access to the folder. The owner can add people by NetID (each one is emailed right away) and
+ * remove members. Members see who is in the folder.
  */
 import React, { ReactElement, useEffect, useState } from 'react';
-import { CircularProgress, makeStyles, Popover, Snackbar } from '@material-ui/core';
-import SearchIcon from '@material-ui/icons/Search';
-import WarningIcon from '@material-ui/icons/ReportProblemOutlined';
-import CheckCircleIcon from '@material-ui/icons/CheckCircle';
+import { CircularProgress, makeStyles, Popover } from '@material-ui/core';
 import { colors } from '../../colors';
 import {
-  cancelFolderInvite,
   FolderCollaborators,
   FolderPerson,
   getCollaborators,
@@ -23,77 +19,47 @@ import {
 } from '../../utils/folderSharing';
 import { PersonRow, PillButton, TextButton } from './SharingParts';
 import ConfirmSharingDialog from './ConfirmSharingDialog';
-import InviteCollaboratorsModal from './InviteCollaboratorsModal';
 import InviteSuccessModal from './InviteSuccessModal';
+import NetIdSearch, { PickedPerson } from './NetIdSearch';
 
 const useStyles = makeStyles({
   paper: {
-    width: 452,
-    maxWidth: 'calc(100% - 32px)',
-    border: `1px solid ${colors.gray5}`,
-    borderRadius: 12,
-    boxShadow: '0px 4px 8px rgba(0, 0, 0, 0.14)',
-    fontFamily: 'Work Sans, sans-serif',
-  },
-  search: { padding: '16px 16px 8px' },
-  searchField: {
     display: 'flex',
-    alignItems: 'center',
-    gap: 8,
-    width: '100%',
-    height: 44,
-    padding: '0 12px',
+    flexDirection: 'column',
+    gap: 16,
+    width: 476,
+    maxWidth: 'calc(100% - 32px)',
+    padding: 16,
     boxSizing: 'border-box',
     border: `1px solid ${colors.gray5}`,
     borderRadius: 8,
-    background: colors.white,
-    color: colors.gray2,
-    fontFamily: 'inherit',
-    fontSize: 14,
-    cursor: 'text',
-    '&:disabled': { cursor: 'default', opacity: 0.6 },
-  },
-  header: { display: 'flex', alignItems: 'baseline', gap: 8, padding: '8px 16px 0' },
-  headerTitle: { fontSize: 14, fontWeight: 600, lineHeight: '20px' },
-  headerCount: { fontSize: 12, lineHeight: '16px', color: colors.gray1 },
-  list: { padding: '0 16px', maxHeight: 270, overflowY: 'auto' },
-  ownerLabel: { fontSize: 14, lineHeight: '20px', color: colors.gray2 },
-  note: { margin: 0, padding: '8px 16px 0', fontSize: 12, lineHeight: '16px', color: colors.gray1 },
-  limit: {
-    display: 'flex',
-    alignItems: 'flex-start',
-    gap: 8,
-    margin: '8px 16px 0',
-    paddingTop: 12,
-    borderTop: `1px solid ${colors.gray5}`,
-    color: '#C62828',
-    fontSize: 13,
-    fontWeight: 500,
-    lineHeight: '19px',
-  },
-  error: { margin: 0, padding: '8px 16px 0', fontSize: 12, lineHeight: '16px', color: '#C62828' },
-  footer: {
-    display: 'flex',
-    justifyContent: 'flex-end',
-    alignItems: 'center',
-    gap: 12,
-    padding: '8px 16px 16px',
-  },
-  loading: { display: 'flex', justifyContent: 'center', padding: 32 },
-  toast: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: 12,
-    padding: '12px 16px',
-    borderRadius: 8,
-    backgroundColor: colors.gray1,
-    color: colors.white,
+    boxShadow: '0px 0px 6px rgba(0, 0, 0, 0.15)',
     fontFamily: 'Work Sans, sans-serif',
-    fontSize: 14,
-    fontWeight: 500,
-    lineHeight: '20px',
-    boxShadow: '0px 4px 8px rgba(0, 0, 0, 0.14)',
   },
+  section: { display: 'flex', flexDirection: 'column', gap: 8 },
+  sectionTitle: { display: 'flex', alignItems: 'baseline', gap: 6 },
+  title: { fontSize: 15, fontWeight: 600, lineHeight: '24px', letterSpacing: -0.09, color: '#333' },
+  count: { fontSize: 12, lineHeight: '16px', color: colors.gray1 },
+  list: { display: 'flex', flexDirection: 'column', gap: 12, maxHeight: 260, overflowY: 'auto' },
+  ownerLabel: { fontSize: 14, lineHeight: '20px', color: colors.gray2 },
+  empty: {
+    margin: '0 18px',
+    paddingTop: 20,
+    borderTop: `1px solid ${colors.gray5}`,
+    textAlign: 'center',
+  },
+  emptyTitle: { margin: 0, fontSize: 14, fontWeight: 600, lineHeight: '20px' },
+  emptyText: { margin: '8px 0 0', fontSize: 13, lineHeight: '18px', color: colors.gray1 },
+  ownerOnly: {
+    margin: 0,
+    fontSize: 15,
+    lineHeight: '16px',
+    color: colors.red1,
+    textAlign: 'center',
+  },
+  error: { margin: 0, fontSize: 12, lineHeight: '16px', color: colors.red1 },
+  footer: { display: 'flex', justifyContent: 'flex-end' },
+  loading: { display: 'flex', justifyContent: 'center', padding: 32 },
 });
 
 type Props = {
@@ -101,31 +67,24 @@ type Props = {
   onClose: () => void;
   user: firebase.User | null;
   folder: { id: string; name: string; userId: string };
-  onLeft: () => void;
 };
 
-// What the confirmation dialog is asking about, if it's open
-type Confirming = { type: 'remove'; person: FolderPerson } | { type: 'leave' } | null;
-
 /**
- * ShareFolderPopover – The Share menu: who has access to a folder, and ways to change that.
+ * ShareFolderPopover – The Share dropdown: who has access to a folder, and ways to change that.
  *
- * @param {HTMLElement | null} props.anchorEl – The Share button the menu opens under.
- * @param {() => void} props.onClose – Called when the menu closes.
+ * @param {HTMLElement | null} props.anchorEl – The share button the dropdown opens under.
+ * @param {() => void} props.onClose – Called when the dropdown closes.
  * @param {firebase.User | null} props.user – The signed-in user.
  * @param {{ id: string, name: string, userId: string }} props.folder – The folder being shared.
- * @param {() => void} props.onLeft – Called after the user leaves the folder.
- * @returns {ReactElement} – The menu and the modals it opens.
+ * @returns {ReactElement} – The dropdown and the modals it opens.
  */
-const ShareFolderPopover = ({ anchorEl, onClose, user, folder, onLeft }: Props): ReactElement => {
+const ShareFolderPopover = ({ anchorEl, onClose, user, folder }: Props): ReactElement => {
   const classes = useStyles();
   const [collaborators, setCollaborators] = useState<FolderCollaborators | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [toast, setToast] = useState('');
-  const [inviteOpen, setInviteOpen] = useState(false);
   const [invitedCount, setInvitedCount] = useState(0);
-  const [confirming, setConfirming] = useState<Confirming>(null);
+  const [removing, setRemoving] = useState<FolderPerson | null>(null);
   const open = Boolean(anchorEl);
   const isOwner = !!user && user.uid === folder.userId;
 
@@ -144,51 +103,40 @@ const ShareFolderPopover = ({ anchorEl, onClose, user, folder, onLeft }: Props):
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, folder.id, user]);
 
-  // Runs a change, then reloads the list, showing the backend's message if it fails
-  const runAction = async (action: () => Promise<void>, fallback: string, success?: string) => {
+  // Emails the invite right away, like the Figma's "Successfully Invited" flow
+  const invite = async (person: PickedPerson) => {
     if (!user) return;
     setBusy(true);
     try {
-      await action();
-      if (success) setToast(success);
+      await sendFolderInvite(user, folder.id, person.netId);
+      setError('');
+      setInvitedCount(1);
       await loadCollaborators();
     } catch (err) {
-      setError(getErrorMessage(err, fallback));
+      setError(getErrorMessage(err, `Could not invite ${person.netId}.`));
     } finally {
       setBusy(false);
     }
   };
 
-  const handleConfirm = async () => {
-    if (!user || !confirming) return;
-    if (confirming.type === 'remove') {
-      const { person } = confirming;
-      await runAction(
-        () => removeFolderMember(user, folder.id, person.id),
-        `Could not remove ${person.name}.`
-      );
-      setConfirming(null);
-      return;
-    }
+  const remove = async () => {
+    if (!user || !removing) return;
     setBusy(true);
     try {
-      await removeFolderMember(user, folder.id, user.uid);
-      setConfirming(null);
-      onClose();
-      onLeft();
+      await removeFolderMember(user, folder.id, removing.id);
+      await loadCollaborators();
     } catch (err) {
-      setError(getErrorMessage(err, 'Could not leave this folder.'));
-      setConfirming(null);
+      setError(getErrorMessage(err, `Could not remove ${removing.name}.`));
     } finally {
       setBusy(false);
+      setRemoving(null);
     }
   };
 
   const you = (person: FolderPerson) => (user && person.id === user.uid ? ' (you)' : '');
   const people = collaborators ? [collaborators.owner, ...collaborators.members] : [];
   const pending = collaborators?.pendingInvites ?? [];
-  const isFull =
-    !!collaborators && collaborators.members.length + pending.length >= collaborators.limit;
+  const isJustOwner = people.length === 1 && pending.length === 0;
 
   return (
     <>
@@ -198,6 +146,7 @@ const ShareFolderPopover = ({ anchorEl, onClose, user, folder, onLeft }: Props):
         onClose={onClose}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
         transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+        PaperProps={{ style: { marginTop: 8 } }}
         classes={{ paper: classes.paper }}
       >
         {!collaborators && !error && (
@@ -206,23 +155,21 @@ const ShareFolderPopover = ({ anchorEl, onClose, user, folder, onLeft }: Props):
           </div>
         )}
         {isOwner && collaborators && (
-          <div className={classes.search}>
-            <button
-              type="button"
-              className={classes.searchField}
-              onClick={() => setInviteOpen(true)}
-              disabled={isFull}
-            >
-              <SearchIcon />
-              Add people by NetID
-            </button>
-          </div>
+          <NetIdSearch
+            user={user}
+            withAccess={people.map(({ email }) => netIdFromEmail(email))}
+            onPick={invite}
+            disabled={busy}
+            autoFocus
+          />
         )}
+        {error && <p className={classes.error}>{error}</p>}
+
         {collaborators && (
-          <>
-            <div className={classes.header}>
-              <span className={classes.headerTitle}>People with access</span>
-              <span className={classes.headerCount}>{people.length + pending.length}</span>
+          <div className={classes.section}>
+            <div className={classes.sectionTitle}>
+              <span className={classes.title}>People with access</span>
+              <span className={classes.count}>{people.length}</span>
             </div>
             <div className={classes.list}>
               {people.map((person, index) => (
@@ -235,10 +182,7 @@ const ShareFolderPopover = ({ anchorEl, onClose, user, folder, onLeft }: Props):
                       <span className={classes.ownerLabel}>Owner</span>
                     ) : (
                       isOwner && (
-                        <TextButton
-                          disabled={busy}
-                          onClick={() => setConfirming({ type: 'remove', person })}
-                        >
+                        <TextButton disabled={busy} onClick={() => setRemoving(person)}>
                           Remove
                         </TextButton>
                       )
@@ -246,81 +190,48 @@ const ShareFolderPopover = ({ anchorEl, onClose, user, folder, onLeft }: Props):
                   }
                 />
               ))}
-              {pending.map((invite) => (
+            </div>
+          </div>
+        )}
+
+        {isOwner && pending.length > 0 && (
+          <div className={classes.section}>
+            <div className={classes.sectionTitle}>
+              <span className={classes.title}>Pending Invites</span>
+              <span className={classes.count}>{pending.length}</span>
+            </div>
+            <div className={classes.list}>
+              {pending.map((invitee) => (
                 <PersonRow
-                  key={invite.id}
-                  name="Pending invite"
-                  email={invite.email}
+                  key={invitee.id}
+                  name={invitee.name ?? 'Pending invite'}
+                  email={invitee.email}
                   pending
-                  action={
-                    <>
-                      <TextButton
-                        disabled={busy}
-                        onClick={() =>
-                          runAction(
-                            async () => {
-                              await sendFolderInvite(
-                                user as firebase.User,
-                                folder.id,
-                                invite.netId
-                              );
-                            },
-                            `Could not resend the invite to ${invite.email}.`,
-                            `Invite resent to ${invite.email}`
-                          )
-                        }
-                      >
-                        Resend
-                      </TextButton>
-                      <TextButton
-                        disabled={busy}
-                        onClick={() =>
-                          runAction(
-                            () => cancelFolderInvite(user as firebase.User, invite.id),
-                            `Could not cancel the invite to ${invite.email}.`,
-                            `Invite to ${invite.email} cancelled`
-                          )
-                        }
-                      >
-                        Remove
-                      </TextButton>
-                    </>
-                  }
+                  muted
                 />
               ))}
             </div>
-          </>
+          </div>
         )}
-        {isOwner && isFull && collaborators && (
-          <div className={classes.limit}>
-            <WarningIcon fontSize="small" />
-            This folder has reached the {collaborators.limit}-collaborator limit. Remove someone to
-            invite more people.
+
+        {isOwner && isJustOwner && (
+          <div className={classes.empty}>
+            <p className={classes.emptyTitle}>Just you for now</p>
+            <p className={classes.emptyText}>
+              Invite roommates to start building this list together. Only the owner can invite or
+              remove people.
+            </p>
           </div>
         )}
         {collaborators && !isOwner && (
-          <p className={classes.note}>Only the owner can invite or remove people.</p>
+          <p className={classes.ownerOnly}>Only the owner can invite or remove people.</p>
         )}
-        {error && <p className={classes.error}>{error}</p>}
+
         <div className={classes.footer}>
-          {collaborators && !isOwner && (
-            <TextButton onClick={() => setConfirming({ type: 'leave' })}>LEAVE</TextButton>
-          )}
           <PillButton onClick={onClose}>Done</PillButton>
         </div>
       </Popover>
 
-      <InviteCollaboratorsModal
-        open={inviteOpen}
-        onClose={() => setInviteOpen(false)}
-        user={user}
-        folderId={folder.id}
-        peopleWithAccess={people.map(({ email }) => netIdFromEmail(email))}
-        onInvited={(count) => {
-          setInvitedCount(count);
-          loadCollaborators();
-        }}
-      />
       <InviteSuccessModal
         open={invitedCount > 0}
         onClose={() => setInvitedCount(0)}
@@ -328,33 +239,14 @@ const ShareFolderPopover = ({ anchorEl, onClose, user, folder, onLeft }: Props):
         folderName={folder.name}
       />
       <ConfirmSharingDialog
-        open={confirming !== null}
+        open={removing !== null}
         busy={busy}
-        title={
-          confirming?.type === 'remove'
-            ? `Remove ${confirming.person.name}?`
-            : `Leave “${folder.name}”?`
-        }
-        body={
-          confirming?.type === 'remove'
-            ? `They’ll lose access to “${folder.name}”. Listings they added will stay in the folder.`
-            : 'You’ll lose access to this folder. The owner and other collaborators keep it, and listings you added will stay.'
-        }
-        confirmLabel={confirming?.type === 'remove' ? 'Remove' : 'Leave folder'}
-        onConfirm={handleConfirm}
-        onClose={() => setConfirming(null)}
+        title={`Remove ${removing?.name ?? ''}?`}
+        body={`They’ll lose access to “${folder.name}”. Listings they added will stay in the folder.`}
+        confirmLabel="Remove"
+        onConfirm={remove}
+        onClose={() => setRemoving(null)}
       />
-      <Snackbar
-        open={!!toast}
-        autoHideDuration={3500}
-        onClose={() => setToast('')}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
-      >
-        <div className={classes.toast}>
-          <CheckCircleIcon />
-          {toast}
-        </div>
-      </Snackbar>
     </>
   );
 };
