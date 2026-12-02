@@ -148,7 +148,12 @@ const useStyles = makeStyles({
     fontSize: 18,
     letterSpacing: -0.8,
     '&::placeholder': { color: '#A4A4A4' },
-    '&:focus': { border: `2px solid ${colors.red1}`, padding: '0 12px' },
+    // App.scss turns every focused border gray with !important, so this needs it too
+    '&:focus': {
+      border: `2px solid ${colors.red1}`,
+      borderColor: `${colors.red1} !important`,
+      padding: '0 12px',
+    },
   },
   shareRow: {
     display: 'flex',
