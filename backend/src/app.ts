@@ -46,6 +46,7 @@ import {
   normalizeNetId,
   sendFolderInviteEmail,
 } from './folderInvites';
+import { findAccountByNetId } from './userDirectory';
 import { admins } from '../../frontend/src/constants/HomeConsts';
 import { llmSearchHandler, llmSearchMiddleware } from './llmSearch';
 
@@ -3451,6 +3452,36 @@ app.post('/api/folder-invites/:inviteId/accept', authenticate, respondToInviteHa
  * - 500: Error declining invite
  */
 app.post('/api/folder-invites/:inviteId/decline', authenticate, respondToInviteHandler(false));
+
+/**
+ * Look Up User – Finds the CU Apts user with a NetID, for the folder invite box.
+ *
+ * @remarks
+ * Only full NetIDs are looked up (a full Cornell email works too), so nobody can be found by
+ * name or part of a NetID. Only the person's NetID, name, and Cornell email are returned.
+ *
+ * @route GET /api/users/lookup
+ *
+ * @input {string} req.query.netId - The NetID or Cornell email to look up (e.g. "abc123")
+ *
+ * @status
+ * - 200: Returns `{ user }`. `user` is `{ netId, name, email }`, or null if nobody with that NetID
+ *   has signed in to CU Apts yet (they can still be invited).
+ * - 400: Missing or invalid NetID
+ * - 500: Error looking up the user
+ */
+app.get('/api/users/lookup', authenticate, async (req, res) => {
+  try {
+    const netId = normalizeNetId(req.query.netId);
+    if (!netId) {
+      return res.status(400).send('Please enter a valid NetID (for example, abc123)');
+    }
+    return res.status(200).json({ user: await findAccountByNetId(netId) });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).send('Error looking up user');
+  }
+});
 
 /**
  * Is Admin – Returns whether the authenticated user has admin privileges.
