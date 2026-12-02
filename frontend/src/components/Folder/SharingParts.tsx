@@ -155,23 +155,27 @@ const useStyles = makeStyles({
 /**
  * Avatar – A round avatar with someone's first initial, or a blank one for a pending invite.
  *
- * @param {string} props.name – The name (or NetID) to take the initial and color from.
+ * @param {string} props.name – The name (or NetID) to take the initial from.
+ * @param {string} props.colorKey – What picks the color (their email), so the same person always
+ * gets the same color, even when their name shows with "(you)". Defaults to the name.
  * @param {boolean} props.pending – Whether to show the dashed pending-invite avatar instead.
  * @returns {ReactElement} – The avatar.
  */
 export const Avatar = ({
   name,
+  colorKey = name,
   pending = false,
 }: {
   name: string;
+  colorKey?: string;
   pending?: boolean;
 }): ReactElement => {
   const classes = useStyles();
   if (pending) {
     return <div className={`${classes.avatar} ${classes.pendingAvatar}`} />;
   }
-  // The same name always gets the same color
-  const colorIndex = name.split('').reduce((sum, char) => sum + char.charCodeAt(0), 0);
+  // The same person always gets the same color
+  const colorIndex = colorKey.split('').reduce((sum, char) => sum + char.charCodeAt(0), 0);
   return (
     <div
       className={classes.avatar}
@@ -276,7 +280,7 @@ export const PersonRow = ({
   const classes = useStyles();
   return (
     <div className={classes.row}>
-      <Avatar name={name} pending={pending} />
+      <Avatar name={name} colorKey={email} pending={pending} />
       <div className={classes.rowText}>
         <div className={`${classes.rowName} ${muted ? classes.mutedName : ''}`}>{name}</div>
         {email && <div className={classes.rowEmail}>{email}</div>}
