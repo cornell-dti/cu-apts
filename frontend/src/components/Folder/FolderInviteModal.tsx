@@ -3,56 +3,45 @@
  *
  * The popup someone sees after clicking OPEN FOLDER in an invite email (/folder-invite/:inviteId).
  * It shows on top of the home page, following the Shared Folders Figma:
- * - 2.2: "<name> invited you to join <folder>" with ACCEPT and DECLINE
- * - 2.3: "You have joined <folder>" with VIEW FOLDER, after accepting
- * - 2.4: declining closes the popup and leaves them on the home page
+ * - "<name> has invited you to join <folder>" with CANCEL and JOIN
+ * - "Successfully Joined" after joining; DONE closes it
+ * - CANCEL closes the popup and leaves them on the home page (the invite stays open)
  */
 import React, { ReactElement, useEffect, useState } from 'react';
 import { useHistory, useParams } from 'react-router-dom';
 import { CircularProgress, makeStyles } from '@material-ui/core';
-import FolderIcon from '@material-ui/icons/Folder';
-import CheckCircleIcon from '@material-ui/icons/CheckCircle';
 import { colors } from '../../colors';
 import { getUser, onUserChange } from '../../utils/firebase';
 import {
+  acceptFolderInvite,
   FolderInviteDetails,
   getErrorMessage,
   getFolderInvite,
-  respondToFolderInvite,
 } from '../../utils/folderSharing';
-import { PillButton, SharingDialog } from './SharingParts';
+import { PillButton, SharingDialog, SuccessContent } from './SharingParts';
 
 const useStyles = makeStyles({
   body: {
     display: 'flex',
     flexDirection: 'column',
     alignItems: 'center',
-    gap: 20,
-    padding: '40px 32px 32px',
+    gap: 12,
+    padding: 33,
     textAlign: 'center',
   },
-  mark: {
-    width: 72,
-    height: 72,
-    borderRadius: '50%',
-    backgroundColor: colors.red5,
-    color: colors.red1,
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    '& svg': { fontSize: 36 },
+  title: {
+    margin: 0,
+    maxWidth: 372,
+    fontSize: 20,
+    fontWeight: 600,
+    lineHeight: '24px',
+    letterSpacing: -0.12,
+    color: colors.black,
   },
-  joinedMark: {
-    width: 88,
-    height: 88,
-    backgroundColor: '#E8F5E9',
-    color: '#2E7D32',
-    '& svg': { fontSize: 60 },
-  },
-  title: { margin: 0, fontSize: 20, fontWeight: 600, lineHeight: '28px', color: colors.black },
-  text: { margin: 0, fontSize: 14, lineHeight: '20px', color: colors.gray1 },
-  error: { margin: 0, fontSize: 14, lineHeight: '20px', color: '#C62828' },
-  buttons: { display: 'flex', justifyContent: 'center', gap: 12 },
+  text: { margin: '0 0 12px', fontSize: 14, lineHeight: '20px', color: colors.gray1 },
+  error: { margin: 0, fontSize: 14, lineHeight: '20px', color: colors.red1 },
+  buttons: { display: 'flex', justifyContent: 'flex-end', gap: 11, alignSelf: 'stretch' },
+  loading: { display: 'flex', justifyContent: 'center', padding: 48 },
 });
 
 type Props = {
@@ -64,7 +53,7 @@ type Props = {
 type Step = 'checking' | 'signIn' | 'loading' | 'decide' | 'joined' | 'unavailable';
 
 /**
- * FolderInviteModal – Lets the invited person accept or decline a folder invite.
+ * FolderInviteModal – Lets the invited person join a shared folder.
  *
  * @remarks
  * The invite can only be seen by the Cornell account it was sent to, so the popup first waits for
@@ -124,14 +113,13 @@ const FolderInviteModal = ({ user, setUser }: Props): ReactElement => {
 
   const close = () => history.replace('/');
 
-  const respond = async (accept: boolean) => {
+  const join = async () => {
     if (!user) return;
     setBusy(true);
     setMessage('');
     try {
-      await respondToFolderInvite(user, inviteId, accept);
-      if (accept) setStep('joined');
-      else close();
+      await acceptFolderInvite(user, inviteId);
+      setStep('joined');
     } catch (err) {
       setMessage(getErrorMessage(err, 'Something went wrong. Please try again.'));
     } finally {
@@ -146,80 +134,66 @@ const FolderInviteModal = ({ user, setUser }: Props): ReactElement => {
 
   const folderName = invite?.folderName ?? 'this folder';
 
+  if (step === 'joined') {
+    return (
+      <SharingDialog open onClose={close} width={376}>
+        <SuccessContent
+          title="Successfully Joined"
+          message={`You have joined “${folderName}”`}
+          onDone={close}
+        />
+      </SharingDialog>
+    );
+  }
+
   return (
-    <SharingDialog open onClose={close}>
-      <div className={classes.body}>
-        {(step === 'checking' || step === 'loading') && <CircularProgress />}
+    <SharingDialog open onClose={close} width={439}>
+      {(step === 'checking' || step === 'loading') && (
+        <div className={classes.loading}>
+          <CircularProgress />
+        </div>
+      )}
 
-        {step === 'signIn' && (
-          <>
-            <div className={classes.mark}>
-              <FolderIcon />
-            </div>
-            <h2 className={classes.title}>Sign in to see your invite</h2>
-            <p className={classes.text}>Use the Cornell email the invite was sent to.</p>
-            <PillButton size="large" onClick={signIn}>
-              Sign in
+      {step === 'signIn' && (
+        <div className={classes.body}>
+          <h2 className={classes.title}>Sign in to see your invite</h2>
+          <p className={classes.text}>Use the Cornell email the invite was sent to.</p>
+          <div className={classes.buttons}>
+            <PillButton variant="neutral" onClick={close}>
+              Cancel
             </PillButton>
-          </>
-        )}
+            <PillButton onClick={signIn}>Sign in</PillButton>
+          </div>
+        </div>
+      )}
 
-        {step === 'decide' && invite && (
-          <>
-            <div className={classes.mark}>
-              <FolderIcon />
-            </div>
-            <h2 className={classes.title}>
-              {invite.invitedByName} invited you to join “{folderName}”
-            </h2>
-            <p className={classes.text}>
-              You’ll be able to view, add, and remove listings in this folder.
-            </p>
-            {message && <p className={classes.error}>{message}</p>}
-            <div className={classes.buttons}>
-              <PillButton size="large" onClick={() => respond(true)} disabled={busy}>
-                Accept
-              </PillButton>
-              <PillButton
-                size="large"
-                variant="secondary"
-                onClick={() => respond(false)}
-                disabled={busy}
-              >
-                Decline
-              </PillButton>
-            </div>
-          </>
-        )}
-
-        {step === 'joined' && invite && (
-          <>
-            <div className={`${classes.mark} ${classes.joinedMark}`}>
-              <CheckCircleIcon />
-            </div>
-            <h2 className={classes.title}>You have joined “{folderName}”</h2>
-            <p className={classes.text}>
-              You can now view, add, and remove listings with the group.
-            </p>
-            <PillButton size="large" onClick={() => history.push(`/bookmarks/${invite.folderId}`)}>
-              View folder
+      {step === 'decide' && invite && (
+        <div className={classes.body}>
+          <h2 className={classes.title}>
+            {invite.invitedByName} has invited you to join “{folderName}”
+          </h2>
+          <p className={classes.text}>You’ll be able to view, add, and remove listings.</p>
+          {message && <p className={classes.error}>{message}</p>}
+          <div className={classes.buttons}>
+            <PillButton variant="neutral" onClick={close} disabled={busy}>
+              Cancel
             </PillButton>
-          </>
-        )}
-
-        {step === 'unavailable' && (
-          <>
-            <div className={classes.mark}>
-              <FolderIcon />
-            </div>
-            <h2 className={classes.title}>This invite can’t be opened</h2>
-            <p className={classes.text}>{message}</p>
-            <PillButton size="large" onClick={close}>
-              Close
+            <PillButton onClick={join} disabled={busy}>
+              Join
             </PillButton>
-          </>
-        )}
-      </div>
+          </div>
+        </div>
+      )}
+
+      {step === 'unavailable' && (
+        <div className={classes.body}>
+          <h2 className={classes.title}>This invite can’t be opened</h2>
+          <p className={classes.text}>{message}</p>
+          <div className={classes.buttons}>
+            <PillButton onClick={close}>Close</PillButton>
+          </div>
+        </div>
+      )}
     </SharingDialog>
   );
 };
