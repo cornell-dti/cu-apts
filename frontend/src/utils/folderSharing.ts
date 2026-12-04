@@ -6,6 +6,7 @@
  */
 import axios from 'axios';
 import { createAuthHeaders } from './firebase';
+import { FolderInvite } from '../../../common/types/db-types';
 
 /**
  * FoundUser – A CU Apts user found by their NetID in the invite box.
@@ -176,4 +177,35 @@ export const removeFolderMember = async (
   memberId: string
 ): Promise<void> => {
   await axios.delete(`/api/folders/${folderId}/members/${memberId}`, await authHeaders(user));
+};
+
+/**
+ * FolderInviteDetails – An invite as the invited person sees it.
+ */
+export type FolderInviteDetails = FolderInvite & { id: string };
+
+/**
+ * getFolderInvite – Gets an invite, so the invited person can see what they were invited to.
+ *
+ * @param {firebase.User} user – The signed-in user (must be the invited person).
+ * @param {string} inviteId – The invite from the email link.
+ * @returns {Promise<FolderInviteDetails>} – The invite.
+ */
+export const getFolderInvite = async (
+  user: firebase.User,
+  inviteId: string
+): Promise<FolderInviteDetails> => {
+  const { data } = await axios.get(`/api/folder-invites/${inviteId}`, await authHeaders(user));
+  return data;
+};
+
+/**
+ * acceptFolderInvite – Accepts an invite, which adds the signed-in user to the folder.
+ *
+ * @param {firebase.User} user – The signed-in user (must be the invited person).
+ * @param {string} inviteId – The invite to accept.
+ * @returns {Promise<void>} – Resolves once they've joined the folder.
+ */
+export const acceptFolderInvite = async (user: firebase.User, inviteId: string): Promise<void> => {
+  await axios.post(`/api/folder-invites/${inviteId}/accept`, {}, await authHeaders(user));
 };
