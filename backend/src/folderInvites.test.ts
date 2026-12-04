@@ -6,16 +6,20 @@
  * - POST /api/folders/:folderId/invites (who can invite, NetID checks, duplicates, rate limit)
  * - viewing, accepting, and declining an invite at /api/folder-invites/:inviteId
  * - the owner's list of invites at GET /api/folders/:folderId/invites
+ * - resending invites and the 10-collaborator limit
+ * - the collaborator list at GET /api/folders/:folderId/collaborators
  *
- * Firebase and nodemailer are replaced with fakes, so these tests never touch real data, never
- * send real email, and don't need the Firestore emulator.
+ * Firebase and the Resend email API are replaced with fakes, so these tests never touch real data,
+ * never send real email, and don't need the Firestore emulator.
  *
  * Run from the backend folder with: npx jest src/folderInvites.test.ts --forceExit
  */
 import request from 'supertest';
+import axios, { AxiosResponse } from 'axios';
 import app from './app';
 import {
   buildInviteEmail,
+  COLLABORATOR_LIMIT,
   INVITES_PER_HOUR,
   inviteRateLimiter,
   normalizeNetId,
@@ -27,12 +31,10 @@ type FakeDoc = Record<string, unknown>;
 const mockDb: Record<string, Record<string, FakeDoc>> = {};
 // Fake Firebase Auth accounts (email -> user ID). People without a CU Apts account aren't listed.
 const mockAccounts: Record<string, string> = {};
-// Fake sendMail, so tests can check what would have been emailed
-const mockSendMail = jest.fn();
-
-jest.mock('nodemailer', () => ({
-  createTransport: () => ({ sendMail: mockSendMail }),
-}));
+// Invite emails are sent by POSTing to Resend with axios. This fake records them instead.
+const mockSendEmail = jest.spyOn(axios, 'post');
+type SentEmail = { from: string; to: string[]; subject: string; html: string; text: string };
+const sentEmail = (index = 0) => mockSendEmail.mock.calls[index][1] as SentEmail;
 
 // Use the fake database instead of Firebase. Logging in with "Bearer abc" makes you user "abc"
 // with the email abc@cornell.edu.
@@ -94,6 +96,13 @@ jest.mock('./firebase-config', () => {
         }
         return { uid: mockAccounts[email] };
       },
+      // Accounts can be looked up by user ID or by email, like in Firebase
+      getUsers: async (ids: ({ uid: string } | { email: string })[]) => ({
+        users: ids
+          .map((id) => ('uid' in id ? id.uid : mockAccounts[id.email]))
+          .filter((uid) => uid !== undefined && Object.values(mockAccounts).includes(uid))
+          .map((uid) => ({ uid, email: `${uid}@cornell.edu`, displayName: `User ${uid}` })),
+      }),
     },
     FieldValue: {
       arrayUnion: (...values: unknown[]) => ({ op: 'arrayUnion', values }),
@@ -114,8 +123,8 @@ const resetFakes = () => {
   ['ab123', 'cd456', 'ef789'].forEach((uid) => {
     mockAccounts[`${uid}@cornell.edu`] = uid;
   });
-  mockSendMail.mockReset();
-  mockSendMail.mockResolvedValue({});
+  mockSendEmail.mockReset();
+  mockSendEmail.mockResolvedValue({ data: { id: 'email-id' } } as AxiosResponse);
   inviteRateLimiter.resetKey('ab123');
 };
 
@@ -127,8 +136,7 @@ const respond = (uid: string, action: 'accept' | 'decline') =>
 const savedInvites = () => Object.keys(mockDb.folderInvites ?? {});
 
 beforeAll(() => {
-  process.env.CUAPTS_EMAIL = 'cuapts@example.com';
-  process.env.CUAPTS_EMAIL_APP_PASSWORD = 'test-password';
+  process.env.RESEND_API_KEY = 'test-key';
 });
 
 beforeEach(resetFakes);
@@ -156,11 +164,39 @@ describe('normalizeNetId and buildInviteEmail', () => {
   });
 
   it('escapes user-typed names in the HTML and links to the invite', () => {
-    const { html, text } = buildInviteEmail('<b>Karan</b>', 'Apts & "Co"', 'f1_cd456');
+    const { html, text } = buildInviteEmail({
+      inviterName: '<b>Karan</b>',
+      inviterEmail: 'km2253@cornell.edu',
+      folderName: 'Apts & "Co"',
+      inviteId: 'f1_cd456',
+      inviteeEmail: 'cd456@cornell.edu',
+      apartmentCount: 2,
+      peopleCount: 3,
+    });
     expect(html).toContain('&lt;b&gt;Karan&lt;/b&gt;');
     expect(html).toContain('Apts &amp; &quot;Co&quot;');
     expect(html).not.toContain('<b>Karan</b>');
+    expect(html).toContain('href="https://www.cuapts.org/folder-invite/f1_cd456"');
     expect(text).toContain('https://www.cuapts.org/folder-invite/f1_cd456');
+  });
+
+  it('shows the folder size and who the invite was sent to, like the Figma email', () => {
+    const details = {
+      inviterName: 'Karan',
+      inviterEmail: 'km2253@cornell.edu',
+      folderName: 'Collegetown',
+      inviteId: 'f1_cd456',
+      inviteeEmail: 'cd456@cornell.edu',
+    };
+    const many = buildInviteEmail({ ...details, apartmentCount: 2, peopleCount: 3 });
+    expect(many.html).toContain('2 apartments · 3 people');
+    expect(many.html).toContain('OPEN FOLDER');
+    expect(many.html).toContain('This invitation was sent to cd456@cornell.edu.');
+    expect(many.html).toContain('km2253@cornell.edu invited you to view, add, and remove listings');
+    expect(many.subject).toBe('Karan invited you to “Collegetown” on CUApts');
+    expect(buildInviteEmail({ ...details, apartmentCount: 1, peopleCount: 1 }).text).toContain(
+      '1 apartment · 1 person'
+    );
   });
 });
 
@@ -178,9 +214,12 @@ describe('POST /api/folders/:folderId/invites', () => {
       status: 'PENDING',
     });
 
-    expect(mockSendMail).toHaveBeenCalledTimes(1);
-    const mail = mockSendMail.mock.calls[0][0];
-    expect(mail.to).toBe('xy999@cornell.edu');
+    expect(mockSendEmail).toHaveBeenCalledTimes(1);
+    expect(mockSendEmail.mock.calls[0][0]).toBe('https://api.resend.com/emails');
+    expect(mockSendEmail.mock.calls[0][2]?.headers?.Authorization).toBe('Bearer test-key');
+    const mail = sentEmail();
+    expect(mail.from).toBe('CUApts <updates@cuapts.org>');
+    expect(mail.to).toEqual(['xy999@cornell.edu']);
     expect(mail.html).toContain('Collegetown 2027');
     expect(mail.text).toContain('/folder-invite/f1_xy999');
   });
@@ -195,14 +234,14 @@ describe('POST /api/folders/:folderId/invites', () => {
     expect((await sendInvite('ab123', 'not a netid')).status).toBe(400);
     expect((await sendInvite('ab123', undefined)).status).toBe(400);
     expect(savedInvites()).toEqual([]);
-    expect(mockSendMail).not.toHaveBeenCalled();
+    expect(mockSendEmail).not.toHaveBeenCalled();
   });
 
   it('only lets the owner invite people (members and other users get 403)', async () => {
     expect((await sendInvite('cd456', 'xy999')).status).toBe(403);
     expect((await sendInvite('ef789', 'xy999')).status).toBe(403);
     expect(savedInvites()).toEqual([]);
-    expect(mockSendMail).not.toHaveBeenCalled();
+    expect(mockSendEmail).not.toHaveBeenCalled();
   });
 
   it('returns 404 when the folder does not exist', async () => {
@@ -214,13 +253,17 @@ describe('POST /api/folders/:folderId/invites', () => {
     expect(res.status).toBe(409);
     expect(res.text).toBe('cd456 already has access to this folder');
     expect((await sendInvite('ab123', 'ab123')).status).toBe(409);
-    expect(mockSendMail).not.toHaveBeenCalled();
+    expect(mockSendEmail).not.toHaveBeenCalled();
   });
 
-  it('returns 409 while an invite is pending, but allows a new invite after a decline', async () => {
+  it('resends the same invite while it is pending, and allows a new invite after a decline', async () => {
     expect((await sendInvite('ab123', 'ef789')).status).toBe(201);
-    expect((await sendInvite('ab123', 'ef789')).status).toBe(409);
-    expect(mockSendMail).toHaveBeenCalledTimes(1);
+    const resent = await sendInvite('ab123', 'ef789');
+    expect(resent.status).toBe(200);
+    expect(resent.body).toMatchObject({ id: 'f1_ef789', status: 'PENDING', resent: true });
+    expect(mockDb.folderInvites.f1_ef789.lastSentAt).toBeDefined();
+    expect(mockSendEmail).toHaveBeenCalledTimes(2);
+    expect(sentEmail(1).text).toContain('/folder-invite/f1_ef789');
 
     mockDb.folderInvites.f1_ef789.status = 'DECLINED';
     expect((await sendInvite('ab123', 'ef789')).status).toBe(201);
@@ -228,23 +271,25 @@ describe('POST /api/folders/:folderId/invites', () => {
   });
 
   it('removes the invite and returns 500 if the email fails, so the owner can retry', async () => {
-    mockSendMail.mockRejectedValueOnce(new Error('SMTP is down'));
+    mockSendEmail.mockRejectedValueOnce(new Error('Resend is down'));
     expect((await sendInvite('ab123', 'xy999')).status).toBe(500);
     expect(savedInvites()).toEqual([]);
     expect((await sendInvite('ab123', 'xy999')).status).toBe(201);
   });
 
   it(`limits each owner to ${INVITES_PER_HOUR} invites per hour; failed requests don't count`, async () => {
+    // Spread the invites over two folders so the collaborator limit isn't what stops them
+    mockDb.folders.f2 = { name: 'Downtown', userId: 'ab123', members: [], apartments: [] };
     expect((await sendInvite('ab123', 'bad netid')).status).toBe(400);
     for (let i = 0; i < INVITES_PER_HOUR; i += 1) {
       // eslint-disable-next-line no-await-in-loop
-      expect((await sendInvite('ab123', `zz${i}`)).status).toBe(201);
+      expect((await sendInvite('ab123', `zz${i}`, i % 2 === 0 ? 'f1' : 'f2')).status).toBe(201);
     }
 
     const blocked = await sendInvite('ab123', 'zz99');
     expect(blocked.status).toBe(429);
     expect(mockDb.folderInvites.f1_zz99).toBeUndefined();
-    expect(mockSendMail).toHaveBeenCalledTimes(INVITES_PER_HOUR);
+    expect(mockSendEmail).toHaveBeenCalledTimes(INVITES_PER_HOUR);
   });
 });
 
@@ -328,5 +373,63 @@ describe('GET /api/folders/:folderId/invites', () => {
     expect((await listInvites('cd456')).status).toBe(403);
     expect((await listInvites('ef789')).status).toBe(403);
     expect((await listInvites('ab123', 'missing')).status).toBe(404);
+  });
+});
+
+describe('collaborator limit', () => {
+  it(`stops new invites once members plus pending invites reach ${COLLABORATOR_LIMIT}`, async () => {
+    // cd456 is already a member, so 9 pending invites fill the folder
+    for (let i = 0; i < COLLABORATOR_LIMIT - 1; i += 1) {
+      mockDb.folderInvites = mockDb.folderInvites ?? {};
+      mockDb.folderInvites[`f1_zz${i}`] = {
+        folderId: 'f1',
+        inviteeNetId: `zz${i}`,
+        status: 'PENDING',
+      };
+    }
+    const blocked = await sendInvite('ab123', 'xy999');
+    expect(blocked.status).toBe(403);
+    expect(blocked.text).toContain(`${COLLABORATOR_LIMIT}-collaborator limit`);
+    expect(mockSendEmail).not.toHaveBeenCalled();
+
+    // Answered invites don't count, and resending a pending invite still works
+    mockDb.folderInvites.f1_zz0.status = 'DECLINED';
+    expect((await sendInvite('ab123', 'zz1')).status).toBe(200);
+    expect((await sendInvite('ab123', 'xy999')).status).toBe(201);
+  });
+});
+
+describe('GET /api/folders/:folderId/collaborators', () => {
+  const getCollaborators = (uid: string, folderId = 'f1') =>
+    request(app).get(`/api/folders/${folderId}/collaborators`).set(as(uid));
+
+  it('gives the owner names, emails, and pending invites', async () => {
+    await sendInvite('ab123', 'xy999');
+    await sendInvite('ab123', 'ef789');
+    const res = await getCollaborators('ab123');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      owner: { id: 'ab123', name: 'User ab123', email: 'ab123@cornell.edu' },
+      members: [{ id: 'cd456', name: 'User cd456', email: 'cd456@cornell.edu' }],
+      // ef789 has a CU Apts account, so their name shows. xy999 hasn't signed in yet.
+      pendingInvites: [
+        { id: 'f1_xy999', netId: 'xy999', email: 'xy999@cornell.edu', name: null },
+        { id: 'f1_ef789', netId: 'ef789', email: 'ef789@cornell.edu', name: 'User ef789' },
+      ],
+      limit: COLLABORATOR_LIMIT,
+    });
+  });
+
+  it('shows members who is in the folder, but not the pending invites', async () => {
+    await sendInvite('ab123', 'xy999');
+    const res = await getCollaborators('cd456');
+    expect(res.status).toBe(200);
+    expect(res.body.members).toHaveLength(1);
+    expect(res.body.pendingInvites).toEqual([]);
+  });
+
+  it('returns 403 for people without access and 404 for a missing folder', async () => {
+    expect((await getCollaborators('ef789')).status).toBe(403);
+    expect((await getCollaborators('ab123', 'missing')).status).toBe(404);
   });
 });
