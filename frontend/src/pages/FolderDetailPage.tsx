@@ -27,6 +27,8 @@ import { CardData } from '../App';
 import BookmarkAptCard from '../components/Bookmarks/BookmarkAptCard';
 import { AptSortFields, sortApartments } from '../utils/sortApartments';
 import DropDownWithLabel from '../components/utils/DropDownWithLabel';
+import PersonAddIcon from '@material-ui/icons/PersonAdd';
+import ShareFolderPopover from '../components/Folder/ShareFolderPopover';
 
 type Props = {
   user: firebase.User | null;
@@ -101,6 +103,18 @@ const useStyles = makeStyles((theme) => ({
     padding: '10px 19px',
     borderRadius: 7,
   },
+  shareButton: {
+    width: 46,
+    height: 46,
+    borderRadius: 7,
+    backgroundColor: colors.gray5,
+    color: colors.black,
+    '&:hover': { backgroundColor: colors.gray4 },
+  },
+  shareButtonOpen: {
+    backgroundColor: '#BDBDBD',
+    '&:hover': { backgroundColor: '#BDBDBD' },
+  },
 }));
 
 /**
@@ -134,6 +148,7 @@ const FolderDetailPage = ({ user, setUser }: Props): ReactElement => {
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [apartmentIdsToRemove, setApartmentIdsToRemove] = useState<string[]>([]);
   const [showRemoveApartmentModal, setShowRemoveApartmentModal] = useState<boolean>(false);
+  const [shareAnchorEl, setShareAnchorEl] = useState<HTMLElement | null>(null);
   // handle toggle
   const handleViewAll = () => {
     setAptsToShow(aptsToShow + (apartments.length - defaultShow));
@@ -160,9 +175,12 @@ const FolderDetailPage = ({ user, setUser }: Props): ReactElement => {
     showToast(setShowErrorToast);
   };
 
+  // After a page refresh, Firebase restores the signed-in user a moment after the page loads, so
+  // wait for them before loading the folder
   useEffect(() => {
-    fetchFolderDetails();
-  }, [folderId]);
+    if (user) fetchFolderDetails();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [folderId, user?.uid]);
 
   const fetchFolderDetails = async () => {
     try {
@@ -344,6 +362,19 @@ const FolderDetailPage = ({ user, setUser }: Props): ReactElement => {
           <Button onClick={() => setShowRemoveApartmentModal(true)} className={classes.editButton}>
             Edit
           </Button>
+          <IconButton
+            onClick={(e) => setShareAnchorEl(e.currentTarget)}
+            className={`${classes.shareButton} ${shareAnchorEl ? classes.shareButtonOpen : ''}`}
+            aria-label="Share folder"
+          >
+            <PersonAddIcon />
+          </IconButton>
+          <ShareFolderPopover
+            anchorEl={shareAnchorEl}
+            onClose={() => setShareAnchorEl(null)}
+            user={user}
+            folder={folder}
+          />
         </Box>
 
         {apartments.length > 0 ? (
